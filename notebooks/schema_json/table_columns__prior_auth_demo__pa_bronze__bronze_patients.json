@@ -1,0 +1,29 @@
+{
+  "catalog": "prior_auth_demo",
+  "schema": "pa_bronze",
+  "table": "bronze_patients",
+  "fully_qualified": "prior_auth_demo.pa_bronze.bronze_patients",
+  "columns": [
+    "patient_id",
+    "first_name",
+    "last_name",
+    "date_of_birth",
+    "gender",
+    "payer_id",
+    "member_id",
+    "group_number",
+    "plan_type",
+    "primary_icd10_code",
+    "primary_diagnosis_desc",
+    "treating_provider_npi",
+    "treating_provider_name",
+    "phone",
+    "email",
+    "address_line1",
+    "city",
+    "state",
+    "zip_code",
+    "source_system",
+    "ingested_at"
+  ]
+}

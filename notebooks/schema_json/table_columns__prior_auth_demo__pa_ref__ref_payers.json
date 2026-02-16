@@ -1,0 +1,14 @@
+{
+  "catalog": "prior_auth_demo",
+  "schema": "pa_ref",
+  "table": "ref_payers",
+  "fully_qualified": "prior_auth_demo.pa_ref.ref_payers",
+  "columns": [
+    "payer_id",
+    "payer_name",
+    "payer_type",
+    "avg_response_days",
+    "portal_url",
+    "supports_fhir_api"
+  ]
+}

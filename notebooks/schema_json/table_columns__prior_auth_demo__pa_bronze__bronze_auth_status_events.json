@@ -1,0 +1,17 @@
+{
+  "catalog": "prior_auth_demo",
+  "schema": "pa_bronze",
+  "table": "bronze_auth_status_events",
+  "fully_qualified": "prior_auth_demo.pa_bronze.bronze_auth_status_events",
+  "columns": [
+    "event_id",
+    "auth_id",
+    "previous_status",
+    "new_status",
+    "event_timestamp",
+    "performed_by",
+    "notes",
+    "source_system",
+    "ingested_at"
+  ]
+}

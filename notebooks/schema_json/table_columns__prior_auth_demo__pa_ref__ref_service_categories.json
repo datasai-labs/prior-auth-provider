@@ -1,0 +1,12 @@
+{
+  "catalog": "prior_auth_demo",
+  "schema": "pa_ref",
+  "table": "ref_service_categories",
+  "fully_qualified": "prior_auth_demo.pa_ref.ref_service_categories",
+  "columns": [
+    "category_id",
+    "category_name",
+    "typical_urgency",
+    "avg_approval_rate"
+  ]
+}

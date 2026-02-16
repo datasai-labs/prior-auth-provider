@@ -1,0 +1,22 @@
+name: prior-auth-provider
+type: web
+runtime: python3.10
+command: ['sh', '-c', 'npm run build && exec uvicorn backend.app:app --host 0.0.0.0 --port ${DATABRICKS_APP_PORT} --lifespan off']
+env:
+  - name: DATABRICKS_SQL_WAREHOUSE_HTTP_PATH
+    valueFrom: sql-warehouse
+  - name: GENIE_SPACE_TITLE
+    value: 'Prior Authorization Genie Space'
+  - name: LOG_LEVEL
+    value: 'INFO'
+  - name: DATABRICKS_CATALOG
+    value: 'main'
+  - name: DATABRICKS_SCHEMA
+    value: 'pa_gold'
+  - name: UC_VOLUME_PATH
+    value: '/Volumes/<catalog>/<schema>/<volume>'
+  - name: CLAUDE_ENDPOINT_NAME
+    value: '<serving-endpoint-name>'
+resources:
+  sql-warehouse: '<sql-warehouse-id>'
+

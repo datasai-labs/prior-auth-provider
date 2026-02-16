@@ -1,0 +1,18 @@
+{
+  "catalog": "prior_auth_demo",
+  "schema": "pa_gold",
+  "table": "gold_denial_analytics",
+  "fully_qualified": "prior_auth_demo.pa_gold.gold_denial_analytics",
+  "columns": [
+    "week_start",
+    "payer_name",
+    "service_category",
+    "denial_reason",
+    "denial_category",
+    "denial_count",
+    "denied_cost",
+    "avg_turnaround_days",
+    "appeal_overturn_rate",
+    "last_built_at"
+  ]
+}

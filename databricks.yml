@@ -1,0 +1,100 @@
+bundle:
+  name: prior-auth-command-center
+
+sync:
+  include:
+    - notebooks/**
+    - databricks.yml
+
+variables:
+  catalog:
+    default: prior_auth_demo
+  schema_ref:
+    default: pa_ref
+  schema_bronze:
+    default: pa_bronze
+  schema_silver:
+    default: pa_silver
+  schema_gold:
+    default: pa_gold
+  seed:
+    default: 42
+  n_records:
+    default: 500
+  genie_space_title:
+    default: Prior Authorization Genie Space
+  genie_warehouse_id:
+    default: ""
+  genie_parent_path:
+    default: /Shared
+
+resources:
+  jobs:
+    build_demo_tables:
+      name: ${bundle.name}-${bundle.target}-build-demo-tables
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "1"
+      tasks:
+        - task_key: seed_ref
+          environment_key: default
+          notebook_task:
+            notebook_path: notebooks/01_seed_reference_data.ipynb
+            base_parameters:
+              catalog: ${var.catalog}
+              schema_ref: ${var.schema_ref}
+              schema_bronze: ${var.schema_bronze}
+              schema_silver: ${var.schema_silver}
+              schema_gold: ${var.schema_gold}
+              seed: ${var.seed}
+              n_records: ${var.n_records}
+        - task_key: generate_domain
+          environment_key: default
+          depends_on:
+            - task_key: seed_ref
+          notebook_task:
+            notebook_path: notebooks/02_generate_domain_data.ipynb
+            base_parameters:
+              catalog: ${var.catalog}
+              schema_ref: ${var.schema_ref}
+              schema_bronze: ${var.schema_bronze}
+              schema_silver: ${var.schema_silver}
+              schema_gold: ${var.schema_gold}
+              seed: ${var.seed}
+              n_records: ${var.n_records}
+        - task_key: build_gold
+          environment_key: default
+          depends_on:
+            - task_key: generate_domain
+          notebook_task:
+            notebook_path: notebooks/04_build_gold_views.ipynb
+            base_parameters:
+              catalog: ${var.catalog}
+              schema_ref: ${var.schema_ref}
+              schema_bronze: ${var.schema_bronze}
+              schema_silver: ${var.schema_silver}
+              schema_gold: ${var.schema_gold}
+              seed: ${var.seed}
+              n_records: ${var.n_records}
+        - task_key: deploy_genie_space
+          environment_key: default
+          depends_on:
+            - task_key: build_gold
+          notebook_task:
+            notebook_path: notebooks/06_deploy_genie_space.ipynb
+            base_parameters:
+              catalog: ${var.catalog}
+              schema_bronze: ${var.schema_bronze}
+              schema_gold: ${var.schema_gold}
+              title: ${var.genie_space_title}
+              warehouse_id: ${var.genie_warehouse_id}
+              parent_path: ${var.genie_parent_path}
+targets:
+  dev:
+    default: true
+    presets:
+      source_linked_deployment: false
+  prod:
+    variables:
+      n_records: 2000

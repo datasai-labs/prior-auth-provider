@@ -1,0 +1,18 @@
+{
+  "catalog": "prior_auth_demo",
+  "schema": "pa_gold",
+  "table": "gold_staff_productivity",
+  "fully_qualified": "prior_auth_demo.pa_gold.gold_staff_productivity",
+  "columns": [
+    "submitted_by",
+    "week_start",
+    "requests_submitted",
+    "approval_rate",
+    "denial_rate",
+    "avg_turnaround_days",
+    "documentation_completeness_rate",
+    "distinct_payers_handled",
+    "total_cost_managed",
+    "last_built_at"
+  ]
+}

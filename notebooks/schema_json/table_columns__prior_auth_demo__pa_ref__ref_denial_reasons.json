@@ -1,0 +1,12 @@
+{
+  "catalog": "prior_auth_demo",
+  "schema": "pa_ref",
+  "table": "ref_denial_reasons",
+  "fully_qualified": "prior_auth_demo.pa_ref.ref_denial_reasons",
+  "columns": [
+    "denial_reason_code",
+    "denial_reason",
+    "denial_category",
+    "is_appealable"
+  ]
+}

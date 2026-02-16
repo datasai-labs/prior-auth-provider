@@ -1,0 +1,9 @@
+{
+  "name": "prior-auth-provider",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "build": "cd frontend && npm ci --include=dev --no-audit --no-fund && npm run build"
+  }
+}
+

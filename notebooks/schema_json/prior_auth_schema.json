@@ -1,0 +1,1744 @@
+{
+  "demo_metadata": {
+    "demo_name": "prior-auth-command-center",
+    "demo_title": "Prior Authorization Command Center",
+    "domain": "Healthcare Provider Prior Authorization Management",
+    "description": "A full-stack dashboard that automates and monitors the prior authorization lifecycle for healthcare providers. Providers upload PDF prior authorization forms with a patient ID; Genie queries Delta tables to look up patient demographics and authorization history; an LLM maps patient/auth data to PDF form fields and generates completed forms stored in a Unity Catalog Volume. The analytics layer surfaces real-time KPIs\u2014approval rates, turnaround times, denial reasons, payer performance, and staff productivity\u2014helping authorization coordinators, revenue cycle managers, and practice administrators reduce the 13+ hours per physician per week spent on prior auth, cut denial rates, and comply with CMS Interoperability and Prior Authorization Final Rule (CMS-0057-F) mandates for 72-hour expedited and 7-day standard response windows effective January 2026.",
+    "key_outcomes": [
+      "Reduce average PA turnaround time from 5+ days to under 48 hours by identifying bottlenecks by payer and service type",
+      "Increase first-pass approval rate from ~72% baseline to 90%+ through proactive denial-risk scoring and documentation completeness checks",
+      "Cut staff time per PA from ~20 minutes to under 10 minutes via automated PDF form filling and patient data pre-population",
+      "Provide payer-level performance benchmarking to support contract negotiations and meet CMS-0057-F public metric reporting requirements",
+      "Reduce authorization-related claim denials (CO-15) by 50% through real-time status tracking and expiration alerts"
+    ],
+    "primary_personas": [
+      {
+        "role": "Authorization Coordinator",
+        "cares_about": "Submitting PAs quickly, tracking pending requests, knowing which payers are slow, reducing rework from incomplete submissions"
+      },
+      {
+        "role": "Revenue Cycle Manager",
+        "cares_about": "Denial rates, write-off dollars, approval rates by payer and service type, staff productivity, CMS compliance metrics"
+      },
+      {
+        "role": "Practice Administrator / Operations Director",
+        "cares_about": "Overall PA volume trends, staffing needs, cost per PA, payer contract performance, operational efficiency"
+      },
+      {
+        "role": "Treating Physician",
+        "cares_about": "Patient care delays caused by PA, quick visibility into PA status for their patients, common denial reasons for their specialty"
+      }
+    ]
+  },
+  "schemas": {
+    "catalog": "prior_auth_demo",
+    "schema_ref": "pa_ref",
+    "schema_bronze": "pa_bronze",
+    "schema_silver": "pa_silver",
+    "schema_gold": "pa_gold"
+  },
+  "tables": [
+    {
+      "table_name": "ref_payers",
+      "layer": "ref",
+      "schema": "pa_ref",
+      "description": "Lookup table of insurance payers the practice works with. Used for display names, payer-level filtering, and denormalization into gold tables.",
+      "row_count_target": 12,
+      "derived_from": [],
+      "derivation_logic": "",
+      "columns": [
+        {
+          "column_name": "payer_id",
+          "data_type": "string",
+          "description": "Unique payer identifier",
+          "is_primary_key": true,
+          "nullable": false,
+          "generation_hint": "f'PAYER-{i:03d}'"
+        },
+        {
+          "column_name": "payer_name",
+          "data_type": "string",
+          "description": "Insurance company display name",
+          "nullable": false,
+          "generation_hint": "random.choice(['Aetna', 'UnitedHealthcare', 'Cigna', 'Blue Cross Blue Shield', 'Humana', 'Kaiser Permanente', 'Anthem', 'Centene', 'Molina Healthcare', 'WellCare', 'Ambetter', 'Oscar Health'])"
+        },
+        {
+          "column_name": "payer_type",
+          "data_type": "string",
+          "description": "Type of payer: Commercial, Medicare Advantage, Medicaid, Exchange",
+          "nullable": false,
+          "generation_hint": "random.choice(['Commercial', 'Medicare Advantage', 'Medicaid', 'Exchange'], p=[0.4, 0.25, 0.2, 0.15])"
+        },
+        {
+          "column_name": "avg_response_days",
+          "data_type": "double",
+          "description": "Historical average calendar days for this payer to respond to standard PA requests",
+          "nullable": false,
+          "generation_hint": "round(numpy.random.uniform(1.5, 8.0), 1)"
+        },
+        {
+          "column_name": "portal_url",
+          "data_type": "string",
+          "description": "URL of the payer's provider portal for electronic PA submission",
+          "nullable": true,
+          "generation_hint": "f'https://provider.{payer_name.lower().replace(\" \", \"\")}.com/auth'"
+        },
+        {
+          "column_name": "supports_fhir_api",
+          "data_type": "boolean",
+          "description": "Whether this payer supports FHIR-based PA API per CMS-0057-F",
+          "nullable": false,
+          "generation_hint": "random.choice([True, False], p=[0.35, 0.65])"
+        }
+      ],
+      "relationships": []
+    },
+    {
+      "table_name": "ref_service_categories",
+      "layer": "ref",
+      "schema": "pa_ref",
+      "description": "Lookup table of service categories that commonly require prior authorization. Used for filtering and grouping PA requests on dashboards.",
+      "row_count_target": 10,
+      "derived_from": [],
+      "derivation_logic": "",
+      "columns": [
+        {
+          "column_name": "category_id",
+          "data_type": "string",
+          "description": "Unique service category identifier",
+          "is_primary_key": true,
+          "nullable": false,
+          "generation_hint": "f'SCAT-{i:03d}'"
+        },
+        {
+          "column_name": "category_name",
+          "data_type": "string",
+          "description": "Human-readable category name",
+          "nullable": false,
+          "generation_hint": "random.choice(['Advanced Imaging (MRI/CT/PET)', 'Surgical Procedures', 'Specialty Medications', 'Durable Medical Equipment', 'Physical Therapy', 'Behavioral Health', 'Genetic Testing', 'Home Health Services', 'Oncology Treatment', 'Cardiology Procedures'])"
+        },
+        {
+          "column_name": "typical_urgency",
+          "data_type": "string",
+          "description": "Typical urgency level: Standard or Expedited",
+          "nullable": false,
+          "generation_hint": "random.choice(['Standard', 'Expedited'], p=[0.7, 0.3])"
+        },
+        {
+          "column_name": "avg_approval_rate",
+          "data_type": "double",
+          "description": "Historical average approval rate for this category (0.0-1.0)",
+          "nullable": false,
+          "generation_hint": "round(numpy.random.uniform(0.60, 0.95), 2)"
+        }
+      ],
+      "relationships": []
+    },
+    {
+      "table_name": "ref_denial_reasons",
+      "layer": "ref",
+      "schema": "pa_ref",
+      "description": "Standardized denial reason codes aligned with CMS-0057-F requirements for specific denial rationale. Used for denial analytics and appeal workflows.",
+      "row_count_target": 12,
+      "derived_from": [],
+      "derivation_logic": "",
+      "columns": [
+        {
+          "column_name": "denial_reason_code",
+          "data_type": "string",
+          "description": "Standardized denial reason code",
+          "is_primary_key": true,
+          "nullable": false,
+          "generation_hint": "f'DR-{i:02d}'"
+        },
+        {
+          "column_name": "denial_reason",
+          "data_type": "string",
+          "description": "Human-readable denial reason",
+          "nullable": false,
+          "generation_hint": "random.choice(['Incomplete documentation', 'Does not meet medical necessity criteria', 'Out-of-network provider', 'Incorrect CPT/ICD-10 coding', 'Service not covered under plan', 'Duplicate request', 'Authorization expired', 'Missing clinical notes', 'Alternative treatment available', 'Exceeded benefit limit', 'Prior treatment not attempted', 'Invalid member eligibility'])"
+        },
+        {
+          "column_name": "denial_category",
+          "data_type": "string",
+          "description": "High-level denial category: Clinical, Administrative, Technical, Coding",
+          "nullable": false,
+          "generation_hint": "random.choice(['Clinical', 'Administrative', 'Technical', 'Coding'])"
+        },
+        {
+          "column_name": "is_appealable",
+          "data_type": "boolean",
+          "description": "Whether this denial reason is typically appealable",
+          "nullable": false,
+          "generation_hint": "random.choice([True, False], p=[0.75, 0.25])"
+        }
+      ],
+      "relationships": []
+    },
+    {
+      "table_name": "bronze_patients",
+      "layer": "bronze",
+      "schema": "pa_bronze",
+      "description": "Raw patient demographic and insurance records as ingested from the practice management system (PMS) or EHR. One row per patient. Source of truth for patient identity and insurance details used in PA form filling.",
+      "row_count_target": 500,
+      "derived_from": [],
+      "derivation_logic": "",
+      "columns": [
+        {
+          "column_name": "patient_id",
+          "data_type": "string",
+          "description": "Unique patient identifier from PMS/EHR",
+          "is_primary_key": true,
+          "nullable": false,
+          "generation_hint": "f'PAT-{uuid.uuid4().hex[:8].upper()}'"
+        },
+        {
+          "column_name": "first_name",
+          "data_type": "string",
+          "description": "Patient first name",
+          "nullable": false,
+          "generation_hint": "fake.first_name()"
+        },
+        {
+          "column_name": "last_name",
+          "data_type": "string",
+          "description": "Patient last name",
+          "nullable": false,
+          "generation_hint": "fake.last_name()"
+        },
+        {
+          "column_name": "date_of_birth",
+          "data_type": "date",
+          "description": "Patient date of birth",
+          "nullable": false,
+          "generation_hint": "fake.date_of_birth(minimum_age=2, maximum_age=95)"
+        },
+        {
+          "column_name": "gender",
+          "data_type": "string",
+          "description": "Patient gender: Male, Female, Non-binary, Unknown",
+          "nullable": false,
+          "generation_hint": "random.choice(['Male', 'Female', 'Non-binary', 'Unknown'], p=[0.48, 0.48, 0.02, 0.02])"
+        },
+        {
+          "column_name": "payer_id",
+          "data_type": "string",
+          "description": "Foreign key to ref_payers",
+          "is_foreign_key": true,
+          "references": "ref_payers.payer_id",
+          "nullable": false,
+          "generation_hint": "random.choice(payer_ids)"
+        },
+        {
+          "column_name": "member_id",
+          "data_type": "string",
+          "description": "Insurance member ID assigned by the payer",
+          "nullable": false,
+          "generation_hint": "f'{random.choice([\"W\",\"U\",\"A\",\"B\",\"H\",\"C\"])}{fake.numerify(\"#########\")}'"
+        },
+        {
+          "column_name": "group_number",
+          "data_type": "string",
+          "description": "Insurance group number",
+          "nullable": true,
+          "generation_hint": "f'GRP-{fake.numerify(\"######\")}' if random.random() > 0.15 else None"
+        },
+        {
+          "column_name": "plan_type",
+          "data_type": "string",
+          "description": "Insurance plan type: HMO, PPO, EPO, POS, HDHP, Medicare, Medicaid",
+          "nullable": false,
+          "generation_hint": "random.choice(['HMO', 'PPO', 'EPO', 'POS', 'HDHP', 'Medicare', 'Medicaid'], p=[0.2, 0.3, 0.1, 0.05, 0.1, 0.15, 0.1])"
+        },
+        {
+          "column_name": "primary_icd10_code",
+          "data_type": "string",
+          "description": "Primary diagnosis ICD-10-CM code",
+          "nullable": false,
+          "generation_hint": "random.choice(['M54.5', 'E11.9', 'I10', 'J45.20', 'M17.11', 'C50.919', 'G43.909', 'F32.1', 'K21.0', 'N18.3', 'J44.1', 'E78.5', 'M79.3', 'G47.33', 'L40.0'])"
+        },
+        {
+          "column_name": "primary_diagnosis_desc",
+          "data_type": "string",
+          "description": "Human-readable primary diagnosis description",
+          "nullable": false,
+          "generation_hint": "icd10_to_desc_map[primary_icd10_code]  # e.g., 'Low back pain', 'Type 2 diabetes mellitus without complications'"
+        },
+        {
+          "column_name": "treating_provider_npi",
+          "data_type": "string",
+          "description": "NPI of the treating/ordering physician (10-digit)",
+          "nullable": false,
+          "generation_hint": "f'1{fake.numerify(\"#########\")}'"
+        },
+        {
+          "column_name": "treating_provider_name",
+          "data_type": "string",
+          "description": "Full name of the treating physician",
+          "nullable": false,
+          "generation_hint": "f'Dr. {fake.last_name()}'"
+        },
+        {
+          "column_name": "phone",
+          "data_type": "string",
+          "description": "Patient phone number",
+          "nullable": true,
+          "generation_hint": "fake.phone_number()"
+        },
+        {
+          "column_name": "email",
+          "data_type": "string",
+          "description": "Patient email address",
+          "nullable": true,
+          "generation_hint": "fake.email() if random.random() > 0.2 else None"
+        },
+        {
+          "column_name": "address_line1",
+          "data_type": "string",
+          "description": "Street address",
+          "nullable": false,
+          "generation_hint": "fake.street_address()"
+        },
+        {
+          "column_name": "city",
+          "data_type": "string",
+          "description": "City",
+          "nullable": false,
+          "generation_hint": "fake.city()"
+        },
+        {
+          "column_name": "state",
+          "data_type": "string",
+          "description": "Two-letter state code",
+          "nullable": false,
+          "generation_hint": "fake.state_abbr()"
+        },
+        {
+          "column_name": "zip_code",
+          "data_type": "string",
+          "description": "5-digit ZIP code",
+          "nullable": false,
+          "generation_hint": "fake.zipcode()"
+        },
+        {
+          "column_name": "source_system",
+          "data_type": "string",
+          "description": "Source system identifier",
+          "nullable": false,
+          "generation_hint": "random.choice(['Epic', 'Cerner', 'athenaHealth', 'eClinicalWorks'])"
+        },
+        {
+          "column_name": "ingested_at",
+          "data_type": "timestamp",
+          "description": "Timestamp when this record was ingested into bronze",
+          "nullable": false,
+          "generation_hint": "datetime.now() - timedelta(hours=random.randint(0, 72))"
+        }
+      ],
+      "relationships": [
+        {
+          "column": "payer_id",
+          "references_table": "ref_payers",
+          "references_column": "payer_id",
+          "relationship_type": "many_to_one"
+        }
+      ]
+    },
+    {
+      "table_name": "bronze_prior_auth_requests",
+      "layer": "bronze",
+      "schema": "pa_bronze",
+      "description": "Raw prior authorization request events as submitted by authorization coordinators or auto-generated from EHR orders. Each row is a single PA request lifecycle event (submitted, approved, denied, appealed, etc.). This is the core transactional table driving all PA analytics.",
+      "row_count_target": 800,
+      "derived_from": [],
+      "derivation_logic": "",
+      "columns": [
+        {
+          "column_name": "auth_id",
+          "data_type": "string",
+          "description": "Unique authorization request identifier",
+          "is_primary_key": true,
+          "nullable": false,
+          "generation_hint": "f'PA-{datetime.now().year}-{i:06d}'"
+        },
+        {
+          "column_name": "patient_id",
+          "data_type": "string",
+          "description": "Foreign key to bronze_patients",
+          "is_foreign_key": true,
+          "references": "bronze_patients.patient_id",
+          "nullable": false,
+          "generation_hint": "random.choice(patient_ids)"
+        },
+        {
+          "column_name": "payer_id",
+          "data_type": "string",
+          "description": "Foreign key to ref_payers (denormalized from patient for query convenience)",
+          "is_foreign_key": true,
+          "references": "ref_payers.payer_id",
+          "nullable": false,
+          "generation_hint": "patients_df.loc[patient_id, 'payer_id']"
+        },
+        {
+          "column_name": "request_date",
+          "data_type": "date",
+          "description": "Date the PA request was submitted",
+          "nullable": false,
+          "generation_hint": "fake.date_between(start_date='-90d', end_date='today')"
+        },
+        {
+          "column_name": "urgency",
+          "data_type": "string",
+          "description": "Urgency level: Standard (7-day SLA) or Expedited (72-hour SLA) per CMS-0057-F",
+          "nullable": false,
+          "generation_hint": "random.choice(['Standard', 'Expedited'], p=[0.75, 0.25])"
+        },
+        {
+          "column_name": "status",
+          "data_type": "string",
+          "description": "Current status: Submitted, In Review, Approved, Denied, Partially Approved, Appealed, Appeal Approved, Appeal Denied, Expired, Cancelled",
+          "nullable": false,
+          "generation_hint": "random.choice(['Submitted', 'In Review', 'Approved', 'Denied', 'Partially Approved', 'Appealed', 'Appeal Approved', 'Appeal Denied', 'Expired', 'Cancelled'], p=[0.08, 0.07, 0.52, 0.12, 0.04, 0.05, 0.04, 0.02, 0.03, 0.03])"
+        },
+        {
+          "column_name": "cpt_code",
+          "data_type": "string",
+          "description": "CPT or HCPCS code for the requested service",
+          "nullable": false,
+          "generation_hint": "random.choice(['70553', '27447', '72148', '43239', '29881', '64483', '77386', 'J0897', 'J9271', '97110', '90834', '81235', 'E0601', '99215', '70551'])"
+        },
+        {
+          "column_name": "cpt_description",
+          "data_type": "string",
+          "description": "Human-readable description of the CPT/HCPCS code",
+          "nullable": false,
+          "generation_hint": "cpt_to_desc_map[cpt_code]  # e.g., 'MRI brain w/o then w/contrast', 'Total knee arthroplasty'"
+        },
+        {
+          "column_name": "service_category_id",
+          "data_type": "string",
+          "description": "Foreign key to ref_service_categories",
+          "is_foreign_key": true,
+          "references": "ref_service_categories.category_id",
+          "nullable": false,
+          "generation_hint": "cpt_to_category_map[cpt_code]"
+        },
+        {
+          "column_name": "icd10_code",
+          "data_type": "string",
+          "description": "Primary ICD-10-CM diagnosis code supporting the request",
+          "nullable": false,
+          "generation_hint": "random.choice(['M54.5', 'E11.9', 'I10', 'J45.20', 'M17.11', 'C50.919', 'G43.909', 'F32.1', 'K21.0', 'N18.3'])"
+        },
+        {
+          "column_name": "icd10_description",
+          "data_type": "string",
+          "description": "Human-readable diagnosis description",
+          "nullable": false,
+          "generation_hint": "icd10_to_desc_map[icd10_code]"
+        },
+        {
+          "column_name": "requesting_provider_npi",
+          "data_type": "string",
+          "description": "NPI of the provider who ordered/requested the service",
+          "nullable": false,
+          "generation_hint": "f'1{fake.numerify(\"#########\")}'"
+        },
+        {
+          "column_name": "requesting_provider_name",
+          "data_type": "string",
+          "description": "Name of the requesting provider",
+          "nullable": false,
+          "generation_hint": "f'Dr. {fake.last_name()}'"
+        },
+        {
+          "column_name": "rendering_provider_npi",
+          "data_type": "string",
+          "description": "NPI of the provider who will render/perform the service (may differ from requesting)",
+          "nullable": true,
+          "generation_hint": "f'1{fake.numerify(\"#########\")}' if random.random() > 0.3 else None"
+        },
+        {
+          "column_name": "servicing_facility_name",
+          "data_type": "string",
+          "description": "Name of the facility where service will be performed",
+          "nullable": true,
+          "generation_hint": "random.choice(['Main Street Surgery Center', 'Regional Medical Center', 'Downtown Imaging', 'University Hospital', 'Community Health Clinic']) if random.random() > 0.2 else None"
+        },
+        {
+          "column_name": "place_of_service",
+          "data_type": "string",
+          "description": "CMS Place of Service code description",
+          "nullable": false,
+          "generation_hint": "random.choice(['Office', 'Outpatient Hospital', 'Ambulatory Surgical Center', 'Inpatient Hospital', 'Independent Lab', 'Home'], p=[0.3, 0.25, 0.15, 0.15, 0.1, 0.05])"
+        },
+        {
+          "column_name": "units_requested",
+          "data_type": "int",
+          "description": "Number of units/visits/doses requested",
+          "nullable": false,
+          "generation_hint": "random.choice([1, 1, 1, 2, 3, 4, 6, 8, 12, 24])"
+        },
+        {
+          "column_name": "units_approved",
+          "data_type": "int",
+          "description": "Number of units approved by payer (null if not yet decided)",
+          "nullable": true,
+          "generation_hint": "units_requested if status == 'Approved' else (int(units_requested * 0.5) if status == 'Partially Approved' else None)"
+        },
+        {
+          "column_name": "estimated_cost",
+          "data_type": "decimal(10,2)",
+          "description": "Estimated cost of the requested service in USD",
+          "nullable": false,
+          "generation_hint": "round(numpy.random.lognormal(mean=7.0, sigma=1.0), 2)  # range ~$150 to $50,000"
+        },
+        {
+          "column_name": "decision_date",
+          "data_type": "date",
+          "description": "Date the payer made their decision (null if still pending)",
+          "nullable": true,
+          "generation_hint": "request_date + timedelta(days=random.randint(1, 10)) if status not in ['Submitted', 'In Review'] else None"
+        },
+        {
+          "column_name": "auth_valid_from",
+          "data_type": "date",
+          "description": "Start date of authorization validity period",
+          "nullable": true,
+          "generation_hint": "decision_date if status in ['Approved', 'Partially Approved', 'Appeal Approved'] else None"
+        },
+        {
+          "column_name": "auth_valid_through",
+          "data_type": "date",
+          "description": "End date of authorization validity period",
+          "nullable": true,
+          "generation_hint": "auth_valid_from + timedelta(days=random.choice([30, 60, 90, 180, 365])) if auth_valid_from else None"
+        },
+        {
+          "column_name": "denial_reason_code",
+          "data_type": "string",
+          "description": "Foreign key to ref_denial_reasons (null if not denied)",
+          "is_foreign_key": true,
+          "references": "ref_denial_reasons.denial_reason_code",
+          "nullable": true,
+          "generation_hint": "random.choice(denial_reason_codes) if status in ['Denied', 'Appeal Denied'] else None"
+        },
+        {
+          "column_name": "payer_reference_number",
+          "data_type": "string",
+          "description": "Reference/tracking number assigned by the payer",
+          "nullable": true,
+          "generation_hint": "f'REF-{fake.numerify(\"##########\")}' if status not in ['Submitted'] else None"
+        },
+        {
+          "column_name": "submission_method",
+          "data_type": "string",
+          "description": "How the PA was submitted: Portal, Fax, Phone, FHIR API, Clearinghouse",
+          "nullable": false,
+          "generation_hint": "random.choice(['Portal', 'Fax', 'Phone', 'FHIR API', 'Clearinghouse'], p=[0.40, 0.25, 0.10, 0.10, 0.15])"
+        },
+        {
+          "column_name": "submitted_by",
+          "data_type": "string",
+          "description": "Name of the staff member who submitted the PA",
+          "nullable": false,
+          "generation_hint": "random.choice(staff_names)  # pool of 8-12 auth coordinator names"
+        },
+        {
+          "column_name": "clinical_notes_attached",
+          "data_type": "boolean",
+          "description": "Whether clinical documentation was attached with the submission",
+          "nullable": false,
+          "generation_hint": "random.choice([True, False], p=[0.80, 0.20])"
+        },
+        {
+          "column_name": "pdf_form_path",
+          "data_type": "string",
+          "description": "Path to the filled PDF form in UC Volume (null if not yet generated)",
+          "nullable": true,
+          "generation_hint": "f'/Volumes/prior_auth_demo/pa_ref/filled_forms/{auth_id}.pdf' if status != 'Submitted' else None"
+        },
+        {
+          "column_name": "notes",
+          "data_type": "string",
+          "description": "Free-text notes from coordinator or payer response",
+          "nullable": true,
+          "generation_hint": "fake.sentence() if random.random() > 0.4 else None"
+        },
+        {
+          "column_name": "source_system",
+          "data_type": "string",
+          "description": "Source system identifier",
+          "nullable": false,
+          "generation_hint": "random.choice(['Epic', 'Cerner', 'athenaHealth', 'eClinicalWorks'])"
+        },
+        {
+          "column_name": "ingested_at",
+          "data_type": "timestamp",
+          "description": "Timestamp when this record was ingested into bronze",
+          "nullable": false,
+          "generation_hint": "datetime.now() - timedelta(hours=random.randint(0, 72))"
+        }
+      ],
+      "relationships": [
+        {
+          "column": "patient_id",
+          "references_table": "bronze_patients",
+          "references_column": "patient_id",
+          "relationship_type": "many_to_one"
+        },
+        {
+          "column": "payer_id",
+          "references_table": "ref_payers",
+          "references_column": "payer_id",
+          "relationship_type": "many_to_one"
+        },
+        {
+          "column": "service_category_id",
+          "references_table": "ref_service_categories",
+          "references_column": "category_id",
+          "relationship_type": "many_to_one"
+        },
+        {
+          "column": "denial_reason_code",
+          "references_table": "ref_denial_reasons",
+          "references_column": "denial_reason_code",
+          "relationship_type": "many_to_one"
+        }
+      ]
+    },
+    {
+      "table_name": "bronze_auth_status_events",
+      "layer": "bronze",
+      "schema": "pa_bronze",
+      "description": "Append-only event log capturing every status change for a PA request. Enables timeline reconstruction, SLA tracking, and turnaround time calculation. Each status transition (Submitted \u2192 In Review \u2192 Approved/Denied) is a separate row.",
+      "row_count_target": 1000,
+      "derived_from": [],
+      "derivation_logic": "",
+      "columns": [
+        {
+          "column_name": "event_id",
+          "data_type": "string",
+          "description": "Unique event identifier",
+          "is_primary_key": true,
+          "nullable": false,
+          "generation_hint": "f'EVT-{uuid.uuid4().hex[:10].upper()}'"
+        },
+        {
+          "column_name": "auth_id",
+          "data_type": "string",
+          "description": "Foreign key to bronze_prior_auth_requests",
+          "is_foreign_key": true,
+          "references": "bronze_prior_auth_requests.auth_id",
+          "nullable": false,
+          "generation_hint": "auth_id from prior_auth_requests"
+        },
+        {
+          "column_name": "previous_status",
+          "data_type": "string",
+          "description": "Status before this transition (null for initial submission)",
+          "nullable": true,
+          "generation_hint": "None for first event, else previous status"
+        },
+        {
+          "column_name": "new_status",
+          "data_type": "string",
+          "description": "Status after this transition",
+          "nullable": false,
+          "generation_hint": "next status in lifecycle sequence"
+        },
+        {
+          "column_name": "event_timestamp",
+          "data_type": "timestamp",
+          "description": "When this status change occurred",
+          "nullable": false,
+          "generation_hint": "previous_event_timestamp + timedelta(hours=random.randint(1, 120))"
+        },
+        {
+          "column_name": "performed_by",
+          "data_type": "string",
+          "description": "User or system that triggered the status change",
+          "nullable": false,
+          "generation_hint": "random.choice(staff_names + ['SYSTEM', 'PAYER_API'])"
+        },
+        {
+          "column_name": "notes",
+          "data_type": "string",
+          "description": "Notes associated with this status change",
+          "nullable": true,
+          "generation_hint": "fake.sentence() if random.random() > 0.5 else None"
+        },
+        {
+          "column_name": "source_system",
+          "data_type": "string",
+          "description": "Source system identifier",
+          "nullable": false,
+          "generation_hint": "'PA_Workflow_Engine'"
+        },
+        {
+          "column_name": "ingested_at",
+          "data_type": "timestamp",
+          "description": "Timestamp when this event was ingested",
+          "nullable": false,
+          "generation_hint": "event_timestamp + timedelta(seconds=random.randint(1, 60))"
+        }
+      ],
+      "relationships": [
+        {
+          "column": "auth_id",
+          "references_table": "bronze_prior_auth_requests",
+          "references_column": "auth_id",
+          "relationship_type": "many_to_one"
+        }
+      ]
+    },
+    {
+      "table_name": "silver_auth_requests_enriched",
+      "layer": "silver",
+      "schema": "pa_silver",
+      "description": "Cleaned and enriched PA requests with computed fields: turnaround_days, sla_status (Met/Breached/Pending), denial_risk_score, days_until_expiration, and canonical field aliases for the analytics mapping layer (e.g., payer, medication_or_service). Deduped to current state per auth_id.",
+      "row_count_target": 800,
+      "derived_from": [
+        "bronze_prior_auth_requests",
+        "bronze_patients",
+        "ref_payers",
+        "ref_service_categories",
+        "ref_denial_reasons"
+      ],
+      "derivation_logic": "SELECT pa.*, p.first_name, p.last_name, p.date_of_birth, p.member_id, p.plan_type, py.payer_name, py.payer_type, sc.category_name, dr.denial_reason, dr.denial_category, DATEDIFF(pa.decision_date, pa.request_date) AS turnaround_days, CASE WHEN pa.status IN ('Submitted','In Review') THEN 'Pending' WHEN pa.urgency='Expedited' AND DATEDIFF(pa.decision_date, pa.request_date) <= 3 THEN 'Met' WHEN pa.urgency='Standard' AND DATEDIFF(pa.decision_date, pa.request_date) <= 7 THEN 'Met' ELSE 'Breached' END AS sla_status, DATEDIFF(pa.auth_valid_through, CURRENT_DATE()) AS days_until_expiration, CASE WHEN pa.clinical_notes_attached = false THEN 0.7 WHEN pa.submission_method = 'Fax' THEN 0.4 ELSE 0.15 END AS denial_risk_score FROM bronze_prior_auth_requests pa JOIN bronze_patients p ON pa.patient_id = p.patient_id JOIN ref_payers py ON pa.payer_id = py.payer_id JOIN ref_service_categories sc ON pa.service_category_id = sc.category_id LEFT JOIN ref_denial_reasons dr ON pa.denial_reason_code = dr.denial_reason_code",
+      "columns": [
+        {
+          "column_name": "auth_id",
+          "data_type": "string",
+          "description": "Unique authorization request identifier",
+          "is_primary_key": true,
+          "nullable": false,
+          "generation_hint": "from bronze_prior_auth_requests"
+        },
+        {
+          "column_name": "patient_id",
+          "data_type": "string",
+          "description": "Patient identifier",
+          "nullable": false,
+          "generation_hint": "from bronze_prior_auth_requests"
+        },
+        {
+          "column_name": "patient_name",
+          "data_type": "string",
+          "description": "Concatenated patient full name",
+          "nullable": false,
+          "generation_hint": "f'{first_name} {last_name}'"
+        },
+        {
+          "column_name": "date_of_birth",
+          "data_type": "date",
+          "description": "Patient DOB",
+          "nullable": false,
+          "generation_hint": "from bronze_patients"
+        },
+        {
+          "column_name": "member_id",
+          "data_type": "string",
+          "description": "Insurance member ID",
+          "nullable": false,
+          "generation_hint": "from bronze_patients"
+        },
+        {
+          "column_name": "payer_id",
+          "data_type": "string",
+          "description": "Payer identifier",
+          "nullable": false,
+          "generation_hint": "from bronze_prior_auth_requests"
+        },
+        {
+          "column_name": "payer_name",
+          "data_type": "string",
+          "description": "Payer display name (denormalized)",
+          "nullable": false,
+          "generation_hint": "from ref_payers"
+        },
+        {
+          "column_name": "payer_type",
+          "data_type": "string",
+          "description": "Payer type",
+          "nullable": false,
+          "generation_hint": "from ref_payers"
+        },
+        {
+          "column_name": "plan_type",
+          "data_type": "string",
+          "description": "Insurance plan type",
+          "nullable": false,
+          "generation_hint": "from bronze_patients"
+        },
+        {
+          "column_name": "request_date",
+          "data_type": "date",
+          "description": "Date PA was submitted",
+          "nullable": false,
+          "generation_hint": "from bronze_prior_auth_requests"
+        },
+        {
+          "column_name": "decision_date",
+          "data_type": "date",
+          "description": "Date payer made decision",
+          "nullable": true,
+          "generation_hint": "from bronze_prior_auth_requests"
+        },
+        {
+          "column_name": "urgency",
+          "data_type": "string",
+          "description": "Standard or Expedited",
+          "nullable": false,
+          "generation_hint": "from bronze_prior_auth_requests"
+        },
+        {
+          "column_name": "status",
+          "data_type": "string",
+          "description": "Current PA status",
+          "nullable": false,
+          "generation_hint": "from bronze_prior_auth_requests"
+        },
+        {
+          "column_name": "cpt_code",
+          "data_type": "string",
+          "description": "CPT/HCPCS code",
+          "nullable": false,
+          "generation_hint": "from bronze_prior_auth_requests"
+        },
+        {
+          "column_name": "cpt_description",
+          "data_type": "string",
+          "description": "Service description",
+          "nullable": false,
+          "generation_hint": "from bronze_prior_auth_requests"
+        },
+        {
+          "column_name": "service_category",
+          "data_type": "string",
+          "description": "Service category name (denormalized)",
+          "nullable": false,
+          "generation_hint": "from ref_service_categories"
+        },
+        {
+          "column_name": "icd10_code",
+          "data_type": "string",
+          "description": "ICD-10 diagnosis code",
+          "nullable": false,
+          "generation_hint": "from bronze_prior_auth_requests"
+        },
+        {
+          "column_name": "icd10_description",
+          "data_type": "string",
+          "description": "Diagnosis description",
+          "nullable": false,
+          "generation_hint": "from bronze_prior_auth_requests"
+        },
+        {
+          "column_name": "requesting_provider_npi",
+          "data_type": "string",
+          "description": "Requesting provider NPI",
+          "nullable": false,
+          "generation_hint": "from bronze_prior_auth_requests"
+        },
+        {
+          "column_name": "requesting_provider_name",
+          "data_type": "string",
+          "description": "Requesting provider name",
+          "nullable": false,
+          "generation_hint": "from bronze_prior_auth_requests"
+        },
+        {
+          "column_name": "units_requested",
+          "data_type": "int",
+          "description": "Units requested",
+          "nullable": false,
+          "generation_hint": "from bronze_prior_auth_requests"
+        },
+        {
+          "column_name": "units_approved",
+          "data_type": "int",
+          "description": "Units approved",
+          "nullable": true,
+          "generation_hint": "from bronze_prior_auth_requests"
+        },
+        {
+          "column_name": "estimated_cost",
+          "data_type": "decimal(10,2)",
+          "description": "Estimated cost USD",
+          "nullable": false,
+          "generation_hint": "from bronze_prior_auth_requests"
+        },
+        {
+          "column_name": "submission_method",
+          "data_type": "string",
+          "description": "Submission channel",
+          "nullable": false,
+          "generation_hint": "from bronze_prior_auth_requests"
+        },
+        {
+          "column_name": "submitted_by",
+          "data_type": "string",
+          "description": "Staff who submitted",
+          "nullable": false,
+          "generation_hint": "from bronze_prior_auth_requests"
+        },
+        {
+          "column_name": "clinical_notes_attached",
+          "data_type": "boolean",
+          "description": "Whether clinical docs were attached",
+          "nullable": false,
+          "generation_hint": "from bronze_prior_auth_requests"
+        },
+        {
+          "column_name": "denial_reason_code",
+          "data_type": "string",
+          "description": "Denial reason code if denied",
+          "nullable": true,
+          "generation_hint": "from bronze_prior_auth_requests"
+        },
+        {
+          "column_name": "denial_reason",
+          "data_type": "string",
+          "description": "Denial reason text (denormalized)",
+          "nullable": true,
+          "generation_hint": "from ref_denial_reasons"
+        },
+        {
+          "column_name": "denial_category",
+          "data_type": "string",
+          "description": "Denial category (denormalized)",
+          "nullable": true,
+          "generation_hint": "from ref_denial_reasons"
+        },
+        {
+          "column_name": "auth_valid_through",
+          "data_type": "date",
+          "description": "Authorization expiration date",
+          "nullable": true,
+          "generation_hint": "from bronze_prior_auth_requests"
+        },
+        {
+          "column_name": "pdf_form_path",
+          "data_type": "string",
+          "description": "Path to filled PDF in UC Volume",
+          "nullable": true,
+          "generation_hint": "from bronze_prior_auth_requests"
+        },
+        {
+          "column_name": "turnaround_days",
+          "data_type": "int",
+          "description": "Calendar days between request_date and decision_date",
+          "nullable": true,
+          "generation_hint": "DATEDIFF(decision_date, request_date)"
+        },
+        {
+          "column_name": "sla_status",
+          "data_type": "string",
+          "description": "SLA compliance: Met, Breached, or Pending (based on CMS-0057-F 72hr/7day rules)",
+          "nullable": false,
+          "generation_hint": "CASE logic based on urgency and turnaround_days"
+        },
+        {
+          "column_name": "days_until_expiration",
+          "data_type": "int",
+          "description": "Days until authorization expires (negative = expired)",
+          "nullable": true,
+          "generation_hint": "DATEDIFF(auth_valid_through, CURRENT_DATE())"
+        },
+        {
+          "column_name": "denial_risk_score",
+          "data_type": "double",
+          "description": "Predicted denial risk (0.0-1.0) based on documentation completeness, submission method, payer history",
+          "nullable": false,
+          "generation_hint": "Computed from clinical_notes_attached, submission_method, payer historical denial rate"
+        }
+      ],
+      "relationships": [
+        {
+          "column": "patient_id",
+          "references_table": "bronze_patients",
+          "references_column": "patient_id",
+          "relationship_type": "many_to_one"
+        },
+        {
+          "column": "payer_id",
+          "references_table": "ref_payers",
+          "references_column": "payer_id",
+          "relationship_type": "many_to_one"
+        }
+      ]
+    },
+    {
+      "table_name": "gold_kpi_summary_daily",
+      "layer": "gold",
+      "schema": "pa_gold",
+      "description": "Daily aggregate KPI table for the Overview dashboard page. Pre-computes the 6 primary metrics displayed as KPI cards and trend sparklines. One row per day.",
+      "row_count_target": 90,
+      "derived_from": [
+        "silver_auth_requests_enriched"
+      ],
+      "derivation_logic": "SELECT request_date AS metric_date, COUNT(*) AS total_requests, SUM(CASE WHEN status IN ('Approved','Partially Approved','Appeal Approved') THEN 1 ELSE 0 END) / COUNT(*) AS approval_rate, SUM(CASE WHEN status IN ('Denied','Appeal Denied') THEN 1 ELSE 0 END) / COUNT(*) AS denial_rate, AVG(turnaround_days) AS avg_turnaround_days, SUM(CASE WHEN sla_status = 'Breached' THEN 1 ELSE 0 END) / NULLIF(SUM(CASE WHEN sla_status != 'Pending' THEN 1 ELSE 0 END), 0) AS sla_breach_rate, SUM(estimated_cost) AS total_estimated_cost, SUM(CASE WHEN status IN ('Submitted','In Review') THEN 1 ELSE 0 END) AS pending_count, CURRENT_TIMESTAMP() AS last_built_at FROM silver_auth_requests_enriched GROUP BY request_date ORDER BY request_date",
+      "columns": [
+        {
+          "column_name": "metric_date",
+          "data_type": "date",
+          "description": "Calendar date for this row of metrics",
+          "is_primary_key": true,
+          "nullable": false,
+          "generation_hint": "date range for last 90 days"
+        },
+        {
+          "column_name": "total_requests",
+          "data_type": "int",
+          "description": "Total PA requests submitted on this date",
+          "nullable": false,
+          "generation_hint": "random.randint(5, 20)"
+        },
+        {
+          "column_name": "approval_rate",
+          "data_type": "double",
+          "description": "Fraction of decided requests that were approved (0.0-1.0)",
+          "nullable": false,
+          "generation_hint": "round(numpy.random.beta(7, 3), 3)  # centered ~0.70"
+        },
+        {
+          "column_name": "denial_rate",
+          "data_type": "double",
+          "description": "Fraction of decided requests that were denied",
+          "nullable": false,
+          "generation_hint": "round(1 - approval_rate - partial_rate, 3)"
+        },
+        {
+          "column_name": "avg_turnaround_days",
+          "data_type": "double",
+          "description": "Average calendar days from submission to decision",
+          "nullable": false,
+          "generation_hint": "round(numpy.random.normal(4.5, 1.5), 1)"
+        },
+        {
+          "column_name": "sla_breach_rate",
+          "data_type": "double",
+          "description": "Fraction of decided requests that breached CMS SLA (72hr expedited / 7-day standard)",
+          "nullable": false,
+          "generation_hint": "round(numpy.random.beta(2, 8), 3)  # centered ~0.20"
+        },
+        {
+          "column_name": "total_estimated_cost",
+          "data_type": "decimal(12,2)",
+          "description": "Sum of estimated costs for all requests on this date",
+          "nullable": false,
+          "generation_hint": "round(total_requests * numpy.random.uniform(1500, 5000), 2)"
+        },
+        {
+          "column_name": "pending_count",
+          "data_type": "int",
+          "description": "Number of requests still pending (Submitted or In Review) as of this date",
+          "nullable": false,
+          "generation_hint": "random.randint(0, 5)"
+        },
+        {
+          "column_name": "last_built_at",
+          "data_type": "timestamp",
+          "description": "Timestamp when this gold table was last rebuilt",
+          "nullable": false,
+          "generation_hint": "datetime.now()"
+        }
+      ],
+      "relationships": []
+    },
+    {
+      "table_name": "gold_auth_queue",
+      "layer": "gold",
+      "schema": "pa_gold",
+      "description": "App-facing table powering the Authorization Queue page. Contains all active/recent PA requests with denormalized patient and payer info, sorted by urgency and age. Designed for server-side pagination, search, and filtering in the React frontend.",
+      "row_count_target": 800,
+      "derived_from": [
+        "silver_auth_requests_enriched"
+      ],
+      "derivation_logic": "SELECT auth_id, patient_id, patient_name, date_of_birth, member_id, payer_name, payer_type, plan_type, request_date, decision_date, urgency, status, cpt_code, cpt_description, service_category, icd10_code, icd10_description, requesting_provider_name, requesting_provider_npi, units_requested, units_approved, estimated_cost, submission_method, submitted_by, clinical_notes_attached, denial_reason, denial_category, turnaround_days, sla_status, days_until_expiration, denial_risk_score, pdf_form_path, CURRENT_TIMESTAMP() AS last_built_at FROM silver_auth_requests_enriched ORDER BY CASE WHEN status IN ('Submitted','In Review') THEN 0 ELSE 1 END, urgency DESC, request_date ASC",
+      "columns": [
+        {
+          "column_name": "auth_id",
+          "data_type": "string",
+          "description": "Authorization request ID",
+          "is_primary_key": true,
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "patient_id",
+          "data_type": "string",
+          "description": "Patient identifier",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "patient_name",
+          "data_type": "string",
+          "description": "Patient full name",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "date_of_birth",
+          "data_type": "date",
+          "description": "Patient DOB",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "member_id",
+          "data_type": "string",
+          "description": "Insurance member ID",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "payer_name",
+          "data_type": "string",
+          "description": "Payer display name",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "payer_type",
+          "data_type": "string",
+          "description": "Commercial/MA/Medicaid/Exchange",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "plan_type",
+          "data_type": "string",
+          "description": "HMO/PPO/EPO etc.",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "request_date",
+          "data_type": "date",
+          "description": "Submission date",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "decision_date",
+          "data_type": "date",
+          "description": "Payer decision date",
+          "nullable": true,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "urgency",
+          "data_type": "string",
+          "description": "Standard or Expedited",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "status",
+          "data_type": "string",
+          "description": "Current status",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "cpt_code",
+          "data_type": "string",
+          "description": "CPT/HCPCS code",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "cpt_description",
+          "data_type": "string",
+          "description": "Service description",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "service_category",
+          "data_type": "string",
+          "description": "Category name",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "icd10_code",
+          "data_type": "string",
+          "description": "Diagnosis code",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "icd10_description",
+          "data_type": "string",
+          "description": "Diagnosis description",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "requesting_provider_name",
+          "data_type": "string",
+          "description": "Provider name",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "requesting_provider_npi",
+          "data_type": "string",
+          "description": "Provider NPI",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "units_requested",
+          "data_type": "int",
+          "description": "Units requested",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "units_approved",
+          "data_type": "int",
+          "description": "Units approved",
+          "nullable": true,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "estimated_cost",
+          "data_type": "decimal(10,2)",
+          "description": "Estimated cost USD",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "submission_method",
+          "data_type": "string",
+          "description": "Portal/Fax/Phone/FHIR API/Clearinghouse",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "submitted_by",
+          "data_type": "string",
+          "description": "Staff name",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "clinical_notes_attached",
+          "data_type": "boolean",
+          "description": "Documentation attached flag",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "denial_reason",
+          "data_type": "string",
+          "description": "Denial reason text",
+          "nullable": true,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "denial_category",
+          "data_type": "string",
+          "description": "Denial category",
+          "nullable": true,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "turnaround_days",
+          "data_type": "int",
+          "description": "Days to decision",
+          "nullable": true,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "sla_status",
+          "data_type": "string",
+          "description": "Met/Breached/Pending",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "days_until_expiration",
+          "data_type": "int",
+          "description": "Days until auth expires",
+          "nullable": true,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "denial_risk_score",
+          "data_type": "double",
+          "description": "Predicted denial risk 0.0-1.0",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "pdf_form_path",
+          "data_type": "string",
+          "description": "Path to filled PDF in UC Volume",
+          "nullable": true,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "last_built_at",
+          "data_type": "timestamp",
+          "description": "Gold table build timestamp",
+          "nullable": false,
+          "generation_hint": "datetime.now()"
+        }
+      ],
+      "relationships": []
+    },
+    {
+      "table_name": "gold_payer_performance",
+      "layer": "gold",
+      "schema": "pa_gold",
+      "description": "Pre-aggregated payer performance metrics for the Payer Analytics page. One row per payer with approval rates, turnaround stats, top denial reasons, and SLA compliance. Supports payer benchmarking and contract negotiation.",
+      "row_count_target": 12,
+      "derived_from": [
+        "silver_auth_requests_enriched"
+      ],
+      "derivation_logic": "SELECT payer_id, payer_name, payer_type, COUNT(*) AS total_requests, SUM(CASE WHEN status IN ('Approved','Partially Approved','Appeal Approved') THEN 1 ELSE 0 END) / COUNT(*) AS approval_rate, SUM(CASE WHEN status IN ('Denied','Appeal Denied') THEN 1 ELSE 0 END) / COUNT(*) AS denial_rate, AVG(turnaround_days) AS avg_turnaround_days, PERCENTILE(turnaround_days, 0.5) AS median_turnaround_days, PERCENTILE(turnaround_days, 0.9) AS p90_turnaround_days, SUM(CASE WHEN sla_status='Breached' THEN 1 ELSE 0 END) / NULLIF(SUM(CASE WHEN sla_status!='Pending' THEN 1 ELSE 0 END),0) AS sla_breach_rate, MODE(denial_reason) AS top_denial_reason, SUM(estimated_cost) AS total_estimated_cost, SUM(CASE WHEN status IN ('Denied','Appeal Denied') THEN estimated_cost ELSE 0 END) AS denied_cost, CURRENT_TIMESTAMP() AS last_built_at FROM silver_auth_requests_enriched GROUP BY payer_id, payer_name, payer_type",
+      "columns": [
+        {
+          "column_name": "payer_id",
+          "data_type": "string",
+          "description": "Payer identifier",
+          "is_primary_key": true,
+          "nullable": false,
+          "generation_hint": "from ref_payers"
+        },
+        {
+          "column_name": "payer_name",
+          "data_type": "string",
+          "description": "Payer display name",
+          "nullable": false,
+          "generation_hint": "from ref_payers"
+        },
+        {
+          "column_name": "payer_type",
+          "data_type": "string",
+          "description": "Commercial/MA/Medicaid/Exchange",
+          "nullable": false,
+          "generation_hint": "from ref_payers"
+        },
+        {
+          "column_name": "total_requests",
+          "data_type": "int",
+          "description": "Total PA requests for this payer",
+          "nullable": false,
+          "generation_hint": "COUNT(*) aggregation"
+        },
+        {
+          "column_name": "approval_rate",
+          "data_type": "double",
+          "description": "Approval rate (0.0-1.0)",
+          "nullable": false,
+          "generation_hint": "computed aggregate"
+        },
+        {
+          "column_name": "denial_rate",
+          "data_type": "double",
+          "description": "Denial rate (0.0-1.0)",
+          "nullable": false,
+          "generation_hint": "computed aggregate"
+        },
+        {
+          "column_name": "avg_turnaround_days",
+          "data_type": "double",
+          "description": "Average days to decision",
+          "nullable": false,
+          "generation_hint": "AVG(turnaround_days)"
+        },
+        {
+          "column_name": "median_turnaround_days",
+          "data_type": "double",
+          "description": "Median days to decision",
+          "nullable": false,
+          "generation_hint": "PERCENTILE(turnaround_days, 0.5)"
+        },
+        {
+          "column_name": "p90_turnaround_days",
+          "data_type": "double",
+          "description": "90th percentile days to decision",
+          "nullable": false,
+          "generation_hint": "PERCENTILE(turnaround_days, 0.9)"
+        },
+        {
+          "column_name": "sla_breach_rate",
+          "data_type": "double",
+          "description": "Fraction of requests breaching CMS SLA",
+          "nullable": false,
+          "generation_hint": "computed aggregate"
+        },
+        {
+          "column_name": "top_denial_reason",
+          "data_type": "string",
+          "description": "Most common denial reason for this payer",
+          "nullable": true,
+          "generation_hint": "MODE(denial_reason)"
+        },
+        {
+          "column_name": "total_estimated_cost",
+          "data_type": "decimal(12,2)",
+          "description": "Total estimated cost of all requests",
+          "nullable": false,
+          "generation_hint": "SUM(estimated_cost)"
+        },
+        {
+          "column_name": "denied_cost",
+          "data_type": "decimal(12,2)",
+          "description": "Estimated cost of denied requests (revenue at risk)",
+          "nullable": false,
+          "generation_hint": "SUM of denied estimated_cost"
+        },
+        {
+          "column_name": "last_built_at",
+          "data_type": "timestamp",
+          "description": "Gold table build timestamp",
+          "nullable": false,
+          "generation_hint": "datetime.now()"
+        }
+      ],
+      "relationships": []
+    },
+    {
+      "table_name": "gold_denial_analytics",
+      "layer": "gold",
+      "schema": "pa_gold",
+      "description": "Denial breakdown for the Denial Analytics page. Pre-aggregated by denial reason, payer, service category, and time period. Powers denial treemaps, denial-by-payer heatmaps, and trend analysis.",
+      "row_count_target": 150,
+      "derived_from": [
+        "silver_auth_requests_enriched"
+      ],
+      "derivation_logic": "SELECT DATE_TRUNC('week', request_date) AS week_start, payer_name, service_category, denial_reason, denial_category, COUNT(*) AS denial_count, SUM(estimated_cost) AS denied_cost, AVG(turnaround_days) AS avg_turnaround_days, SUM(CASE WHEN status='Appeal Approved' THEN 1 ELSE 0 END) / NULLIF(SUM(CASE WHEN status IN ('Appealed','Appeal Approved','Appeal Denied') THEN 1 ELSE 0 END), 0) AS appeal_overturn_rate, CURRENT_TIMESTAMP() AS last_built_at FROM silver_auth_requests_enriched WHERE status IN ('Denied', 'Appeal Denied', 'Appealed', 'Appeal Approved') GROUP BY 1, 2, 3, 4, 5",
+      "columns": [
+        {
+          "column_name": "week_start",
+          "data_type": "date",
+          "description": "Start of the week for time-series grouping",
+          "nullable": false,
+          "generation_hint": "DATE_TRUNC('week', request_date)"
+        },
+        {
+          "column_name": "payer_name",
+          "data_type": "string",
+          "description": "Payer name",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "service_category",
+          "data_type": "string",
+          "description": "Service category name",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "denial_reason",
+          "data_type": "string",
+          "description": "Specific denial reason",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "denial_category",
+          "data_type": "string",
+          "description": "Denial category (Clinical/Administrative/Technical/Coding)",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "denial_count",
+          "data_type": "int",
+          "description": "Number of denials in this group",
+          "nullable": false,
+          "generation_hint": "COUNT(*)"
+        },
+        {
+          "column_name": "denied_cost",
+          "data_type": "decimal(12,2)",
+          "description": "Total estimated cost of denied requests",
+          "nullable": false,
+          "generation_hint": "SUM(estimated_cost)"
+        },
+        {
+          "column_name": "avg_turnaround_days",
+          "data_type": "double",
+          "description": "Average turnaround for denied requests",
+          "nullable": false,
+          "generation_hint": "AVG(turnaround_days)"
+        },
+        {
+          "column_name": "appeal_overturn_rate",
+          "data_type": "double",
+          "description": "Fraction of appeals that were overturned (0.0-1.0)",
+          "nullable": true,
+          "generation_hint": "computed; ~0.82 per industry benchmark"
+        },
+        {
+          "column_name": "last_built_at",
+          "data_type": "timestamp",
+          "description": "Gold table build timestamp",
+          "nullable": false,
+          "generation_hint": "datetime.now()"
+        }
+      ],
+      "relationships": []
+    },
+    {
+      "table_name": "gold_staff_productivity",
+      "layer": "gold",
+      "schema": "pa_gold",
+      "description": "Staff-level productivity metrics for the Staff Performance page. Shows submissions per coordinator, average handling time proxy, denial rates by submitter, and payer distribution. Enables workload balancing and training identification.",
+      "row_count_target": 40,
+      "derived_from": [
+        "silver_auth_requests_enriched"
+      ],
+      "derivation_logic": "SELECT submitted_by, DATE_TRUNC('week', request_date) AS week_start, COUNT(*) AS requests_submitted, SUM(CASE WHEN status IN ('Approved','Partially Approved','Appeal Approved') THEN 1 ELSE 0 END) / COUNT(*) AS approval_rate, SUM(CASE WHEN status IN ('Denied','Appeal Denied') THEN 1 ELSE 0 END) / COUNT(*) AS denial_rate, AVG(turnaround_days) AS avg_turnaround_days, SUM(CASE WHEN clinical_notes_attached THEN 1 ELSE 0 END) / COUNT(*) AS documentation_completeness_rate, COUNT(DISTINCT payer_name) AS distinct_payers_handled, SUM(estimated_cost) AS total_cost_managed, CURRENT_TIMESTAMP() AS last_built_at FROM silver_auth_requests_enriched GROUP BY submitted_by, DATE_TRUNC('week', request_date)",
+      "columns": [
+        {
+          "column_name": "submitted_by",
+          "data_type": "string",
+          "description": "Authorization coordinator name",
+          "nullable": false,
+          "generation_hint": "from silver"
+        },
+        {
+          "column_name": "week_start",
+          "data_type": "date",
+          "description": "Start of the week",
+          "nullable": false,
+          "generation_hint": "DATE_TRUNC('week', request_date)"
+        },
+        {
+          "column_name": "requests_submitted",
+          "data_type": "int",
+          "description": "Number of PAs submitted this week by this person",
+          "nullable": false,
+          "generation_hint": "COUNT(*)"
+        },
+        {
+          "column_name": "approval_rate",
+          "data_type": "double",
+          "description": "Approval rate for this coordinator's submissions",
+          "nullable": false,
+          "generation_hint": "computed aggregate"
+        },
+        {
+          "column_name": "denial_rate",
+          "data_type": "double",
+          "description": "Denial rate for this coordinator",
+          "nullable": false,
+          "generation_hint": "computed aggregate"
+        },
+        {
+          "column_name": "avg_turnaround_days",
+          "data_type": "double",
+          "description": "Average days to decision for their submissions",
+          "nullable": false,
+          "generation_hint": "AVG(turnaround_days)"
+        },
+        {
+          "column_name": "documentation_completeness_rate",
+          "data_type": "double",
+          "description": "Fraction of submissions with clinical notes attached",
+          "nullable": false,
+          "generation_hint": "SUM(clinical_notes_attached) / COUNT(*)"
+        },
+        {
+          "column_name": "distinct_payers_handled",
+          "data_type": "int",
+          "description": "Number of distinct payers this person submitted to",
+          "nullable": false,
+          "generation_hint": "COUNT(DISTINCT payer_name)"
+        },
+        {
+          "column_name": "total_cost_managed",
+          "data_type": "decimal(12,2)",
+          "description": "Total estimated cost of PAs managed",
+          "nullable": false,
+          "generation_hint": "SUM(estimated_cost)"
+        },
+        {
+          "column_name": "last_built_at",
+          "data_type": "timestamp",
+          "description": "Gold table build timestamp",
+          "nullable": false,
+          "generation_hint": "datetime.now()"
+        }
+      ],
+      "relationships": []
+    }
+  ],
+  "data_generation_notes": {
+    "realistic_distributions": [
+      "Status distribution should reflect real-world rates: ~52% Approved, ~12% Denied, ~4% Partially Approved, ~8% Submitted (pending), ~7% In Review, ~5% Appealed, ~4% Appeal Approved, ~2% Appeal Denied, ~3% Expired, ~3% Cancelled",
+      "Urgency split: 75% Standard / 25% Expedited (most PAs are non-urgent)",
+      "Submission method: Portal (40%), Fax (25%), Clearinghouse (15%), Phone (10%), FHIR API (10%) \u2014 FHIR is growing but still minority",
+      "Turnaround days should be right-skewed: most decisions in 2-4 days, long tail to 10+ for complex cases",
+      "Estimated costs should follow a lognormal distribution: many requests $500-$3,000 (imaging, PT), some $10,000-$50,000 (surgeries, oncology)",
+      "Denial rates should vary by payer: some payers deny 20%+ while others deny <10%",
+      "Approval rate should correlate with clinical_notes_attached: requests with notes have ~80% approval, without notes ~55%",
+      "Payer distribution should be uneven: top 3 payers handle ~60% of volume"
+    ],
+    "correlations": [
+      "patient_id in bronze_prior_auth_requests must reference valid patient_ids in bronze_patients, with some patients having 2-5 PA requests and most having 1",
+      "payer_id in bronze_prior_auth_requests should match the patient's payer_id in bronze_patients",
+      "icd10_code in PA requests should often (but not always) match the patient's primary_icd10_code \u2014 a patient with diabetes (E11.9) might need imaging for a comorbidity",
+      "cpt_code should map logically to service_category_id (e.g., 70553 \u2192 Advanced Imaging, 27447 \u2192 Surgical Procedures)",
+      "denial_reason_code should correlate with clinical_notes_attached: 'Incomplete documentation' denials should mostly have clinical_notes_attached=false",
+      "auth_status_events should form valid lifecycle sequences: Submitted \u2192 In Review \u2192 Approved/Denied, and Denied \u2192 Appealed \u2192 Appeal Approved/Appeal Denied",
+      "turnaround_days for Expedited requests should average 2-3 days; Standard should average 4-6 days",
+      "Staff (submitted_by) should be a pool of 8-10 names with uneven distribution: 2-3 power users submit 50% of volume"
+    ],
+    "nulls_and_edge_cases": [
+      "decision_date, units_approved, denial_reason_code, auth_valid_from, auth_valid_through should be null for Submitted/In Review status",
+      "denial_reason_code should be null for non-denied statuses and populated for Denied/Appeal Denied",
+      "rendering_provider_npi is null ~30% of the time (not always known at submission)",
+      "email is null ~20% of the time (not all patients provide email)",
+      "group_number is null ~15% of the time (individual plans don't have group numbers)",
+      "pdf_form_path is null for Submitted status (PDF not yet generated)",
+      "days_until_expiration should be negative for ~5% of approved requests (expired authorizations needing renewal)",
+      "Some patients should have cancelled/expired PAs followed by resubmissions for the same CPT code",
+      "Include a few edge cases where turnaround_days exceeds 10 days (SLA breaches for investigation)",
+      "appeal_overturn_rate in gold_denial_analytics should be ~0.82 overall per industry benchmarks, but vary by payer"
+    ]
+  },
+  "app_pages": [
+    {
+      "page_name": "Overview",
+      "route": "/",
+      "description": "Executive dashboard showing daily/weekly/monthly KPI trends for the entire prior authorization operation. Displays 6 KPI cards (total requests, approval rate, denial rate, avg turnaround, SLA breach rate, pending count) with sparkline trends, plus a volume trend chart and status distribution donut.",
+      "queries_tables": [
+        "gold_kpi_summary_daily"
+      ],
+      "kpis": [
+        "Total Requests (Today/Week/Month)",
+        "Approval Rate",
+        "Denial Rate",
+        "Avg Turnaround Days",
+        "SLA Breach Rate",
+        "Pending Requests"
+      ],
+      "features": [
+        "Date range selector (7d/30d/90d)",
+        "KPI cards with sparkline trends",
+        "Volume trend line chart",
+        "Status distribution donut chart",
+        "Refresh button to trigger gold rebuild"
+      ]
+    },
+    {
+      "page_name": "AuthorizationQueue",
+      "route": "/queue",
+      "description": "Worklist table of all PA requests with inline status indicators, urgency badges, denial risk scores, and action buttons. This is the primary operational view for authorization coordinators to triage, track, and manage their PA workload.",
+      "queries_tables": [
+        "gold_auth_queue"
+      ],
+      "kpis": [
+        "Pending Count",
+        "Expedited Pending",
+        "High Denial Risk Count",
+        "Expiring Within 7 Days"
+      ],
+      "features": [
+        "Server pagination (25/50/100 per page)",
+        "Global search (patient name, auth_id, CPT code)",
+        "Filter by status, urgency, payer, service category, submitted_by",
+        "Sort by request_date, urgency, denial_risk_score, days_until_expiration",
+        "Inline status badges with color coding",
+        "Denial risk score indicator (red/yellow/green)",
+        "Click-to-view patient detail and PDF form",
+        "Bulk actions (export CSV, assign to coordinator)"
+      ]
+    },
+    {
+      "page_name": "PatientLookup",
+      "route": "/patient/:patientId",
+      "description": "Patient detail view triggered by the form-filling workflow. Shows patient demographics, insurance details, and complete PA history timeline. Supports the Genie-powered PDF form filling flow: user uploads a PDF, Genie looks up the patient, LLM maps fields, filled PDF is stored and linked.",
+      "queries_tables": [
+        "gold_auth_queue"
+      ],
+      "kpis": [],
+      "features": [
+        "Patient demographics card",
+        "Insurance information card",
+        "PA history timeline (all auth_ids for this patient)",
+        "Upload PDF form button (triggers Genie flow)",
+        "Download filled PDF button",
+        "Link to payer portal"
+      ]
+    },
+    {
+      "page_name": "PayerAnalytics",
+      "route": "/payers",
+      "description": "Payer performance benchmarking dashboard. Compares payers across approval rate, turnaround time, SLA compliance, and denial reasons. Supports contract negotiations and CMS-0057-F metric reporting.",
+      "queries_tables": [
+        "gold_payer_performance"
+      ],
+      "kpis": [
+        "Best Performing Payer",
+        "Worst Performing Payer",
+        "Highest SLA Breach Rate",
+        "Total Revenue at Risk (Denied Cost)"
+      ],
+      "features": [
+        "Payer comparison table with conditional formatting",
+        "Turnaround time box plot by payer",
+        "Approval/denial rate bar chart",
+        "Top denial reasons by payer",
+        "SLA breach rate ranking",
+        "Export payer metrics for CMS reporting"
+      ]
+    },
+    {
+      "page_name": "DenialInsights",
+      "route": "/denials",
+      "description": "Deep dive into denial patterns to identify root causes and improvement opportunities. Shows denial trends over time, breakdown by reason/category, payer-specific denial patterns, and appeal outcomes.",
+      "queries_tables": [
+        "gold_denial_analytics"
+      ],
+      "kpis": [
+        "Total Denials (Period)",
+        "Top Denial Reason",
+        "Appeal Overturn Rate",
+        "Denied Cost (Revenue at Risk)"
+      ],
+      "features": [
+        "Denial trend line chart (weekly)",
+        "Denial reason treemap",
+        "Denial by payer \u00d7 category heatmap",
+        "Appeal outcome funnel",
+        "Filter by date range, payer, service category",
+        "Drill-down from denial reason to individual auth_ids"
+      ]
+    },
+    {
+      "page_name": "StaffPerformance",
+      "route": "/staff",
+      "description": "Coordinator productivity and quality dashboard. Shows volume per staff member, approval/denial rates by submitter, documentation completeness, and workload distribution. Helps managers balance workload and identify training needs.",
+      "queries_tables": [
+        "gold_staff_productivity"
+      ],
+      "kpis": [
+        "Avg Requests per Coordinator per Week",
+        "Top Performer (Approval Rate)",
+        "Lowest Documentation Completeness",
+        "Workload Imbalance Score"
+      ],
+      "features": [
+        "Staff leaderboard table",
+        "Submissions per week bar chart by coordinator",
+        "Approval rate by coordinator comparison",
+        "Documentation completeness rate ranking",
+        "Payer distribution per coordinator",
+        "Week-over-week trend by staff member"
+      ]
+    }
+  ]
+}

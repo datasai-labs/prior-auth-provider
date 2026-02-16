@@ -1,0 +1,312 @@
+export const MOCK_ANALYTICS = {
+  events_count: 847,
+  using_simulated: true,
+  kpis: {
+    total_requests: 847,
+    approval_rate: 72.3,
+    denial_rate: 18.5,
+    escalation_rate: 9.2,
+    win_back_rate: 34.6,
+    manual_review_rate: 15.8
+  },
+  trends: [
+    { date: "2025-10-01", approved: 45, denied: 12, pended: 8 },
+    { date: "2025-10-15", approved: 52, denied: 15, pended: 6 },
+    { date: "2025-11-01", approved: 48, denied: 10, pended: 9 },
+    { date: "2025-11-15", approved: 61, denied: 14, pended: 7 },
+    { date: "2025-12-01", approved: 55, denied: 11, pended: 5 },
+    { date: "2025-12-15", approved: 67, denied: 18, pended: 10 },
+    { date: "2026-01-01", approved: 58, denied: 13, pended: 8 }
+  ],
+  top_payers: [
+    { payer: "UnitedHealthcare", count: 234 },
+    { payer: "Aetna", count: 189 },
+    { payer: "Cigna", count: 156 },
+    { payer: "Blue Cross", count: 142 },
+    { payer: "Humana", count: 126 }
+  ],
+  top_medications: [
+    { medication_or_service: "Humira (adalimumab)", count: 89 },
+    { medication_or_service: "Keytruda (pembrolizumab)", count: 76 },
+    { medication_or_service: "Remicade (infliximab)", count: 68 },
+    { medication_or_service: "Enbrel (etanercept)", count: 54 }
+  ],
+  denial_insights: [
+    { denial_reason: "Medical necessity not established", count: 45, percent: 28.7, median_hours: 72 },
+    { denial_reason: "Step therapy required", count: 38, percent: 24.2, median_hours: 48 },
+    { denial_reason: "Prior authorization expired", count: 29, percent: 18.5, median_hours: 24 }
+  ],
+  commonly_denied_types: [
+    { request_type: "Specialty Medication", count: 67 },
+    { request_type: "Imaging (MRI/CT)", count: 34 },
+    { request_type: "Surgical Procedure", count: 28 }
+  ],
+  commonly_denied_medications: [
+    { medication_or_service: "Humira (adalimumab)", count: 23 },
+    { medication_or_service: "Keytruda (pembrolizumab)", count: 19 },
+    { medication_or_service: "Ozempic (semaglutide)", count: 15 }
+  ],
+  escalation_paths: [
+    { escalation_level: "peer_to_peer", count: 45, percent: 57.7, approval_after_escalation_rate: 42, median_hours: 96 },
+    { escalation_level: "medical_director", count: 23, percent: 29.5, approval_after_escalation_rate: 28, median_hours: 120 },
+    { escalation_level: "external_review", count: 10, percent: 12.8, approval_after_escalation_rate: 15, median_hours: 168 }
+  ],
+  outliers: [
+    {
+      request_id: "PA-2025-8834",
+      medication_or_service: "CAR-T Therapy",
+      payer: "UnitedHealthcare",
+      estimated_cost: 475000,
+      denial_reason: "Experimental treatment"
+    }
+  ]
+};
+
+export const MOCK_ANALYTICS_METADATA = {
+  payers: ["UnitedHealthcare", "Aetna", "Cigna", "Blue Cross", "Humana", "Kaiser", "Anthem"],
+  request_types: ["Specialty Medication", "Imaging", "Surgical Procedure", "DME", "Physical Therapy", "Lab Work"]
+};
+
+export const MOCK_RESPONSE = {
+  ocr: {
+    document: {
+      elements: [
+        { id: 0, type: "figure", content: "Optum Rx®", description: 'The logo features the words "Optum" and "Rx" in a stylized, red and black design.' },
+        {
+          id: 1,
+          type: "text",
+          content:
+            "Optum Rx has partnered with CoverMyMeds to receive prior authorization requests, saving you time and often delivering real-time determinations. Visit go.covermymeds.com/OptumRx to begin using this free service."
+        },
+        { id: 2, type: "title", content: "Prior Authorization Request Form" },
+        {
+          id: 3,
+          type: "text",
+          content: "DO NOT COPY FOR FUTURE USE. FORMS ARE UPDATED FREQUENTLY AND MAY BE BARCODED"
+        },
+        {
+          id: 4,
+          type: "table",
+          content:
+            "<table><tr><th colspan='2'>Member Information (required)</th><th colspan='3'>Provider Information (required)</th></tr><tr><td>Member Name:</td><td colspan='2'></td><td>Provider Name:</td><td colspan='2'></td></tr></table>"
+        }
+      ],
+      pages: [{ id: 0, image_uri: null }]
+    },
+    error_status: null
+  },
+  patient_table: {
+    columns: [
+      "address_line1",
+      "city",
+      "date_of_birth",
+      "email",
+      "first_name",
+      "gender",
+      "group_number",
+      "ingested_at",
+      "last_name",
+      "member_id",
+      "patient_id",
+      "payer_id",
+      "phone",
+      "plan_type",
+      "primary_diagnosis_desc",
+      "primary_icd10_code",
+      "source_system",
+      "state",
+      "treating_provider_name",
+      "treating_provider_npi",
+      "zip_code",
+      "auth_id",
+      "auth_valid_from",
+      "auth_valid_through",
+      "clinical_notes_attached",
+      "cpt_code",
+      "cpt_description",
+      "decision_date",
+      "denial_reason_code",
+      "estimated_cost",
+      "icd10_code",
+      "icd10_description",
+      "ingested_at",
+      "notes",
+      "patient_id",
+      "payer_id",
+      "payer_reference_number",
+      "pdf_form_path",
+      "place_of_service",
+      "rendering_provider_npi",
+      "request_date",
+      "requesting_provider_name",
+      "requesting_provider_npi",
+      "service_category_id",
+      "servicing_facility_name",
+      "source_system",
+      "status",
+      "submission_method",
+      "submitted_by",
+      "units_approved",
+      "units_requested",
+      "urgency",
+      "mh_record_date",
+      "mh_icd10_code",
+      "mh_condition_desc",
+      "mh_condition_status",
+      "mh_severity",
+      "mh_medical_record_id",
+      "mh_notes",
+      "mh_source",
+      "mh_ingested_at"
+    ],
+    rows: [
+      [
+        "3147 Karen Port Suite 507",
+        "Hunterborough",
+        "1995-11-13",
+        "umarshall@example.net",
+        "Anne",
+        "Female",
+        "GRP-049663",
+        "2026-02-11T00:08:42.428Z",
+        "Robinson",
+        "B529912419",
+        "PAT-D3854B40",
+        "PAYER-011",
+        "(451)685-0671x65726",
+        "PPO",
+        "Essential hypertension",
+        "I10",
+        "eClinicalWorks",
+        "MI",
+        "Dr. Reed",
+        "1193149190",
+        "34363",
+        "PA-2026-000012",
+        "2026-01-14",
+        "2026-03-15",
+        "true",
+        "90834",
+        "Psychotherapy, 45 minutes",
+        "2026-01-14",
+        null,
+        "688.33",
+        "L40.0",
+        "Psoriasis vulgaris",
+        "2026-02-13T08:08:47.510Z",
+        null,
+        "PAT-D3854B40",
+        "PAYER-011",
+        "REF-2214051318",
+        "/Volumes/main/pa_ref/filled_forms/PA-2026-000012.pdf",
+        "Office",
+        "1405473986",
+        "2026-01-09",
+        "Dr. Henderson",
+        "1423302927",
+        "SCAT-006",
+        "Community Health Clinic",
+        "Cerner",
+        "Approved",
+        "Portal",
+        "Jordan Lee",
+        "12",
+        "12",
+        "Standard",
+        "2025-05-20",
+        "E11.9",
+        "Type 2 diabetes mellitus without complications",
+        "Monitoring",
+        "Moderate",
+        "MH-AB35BB55E2",
+        "Form half approach improve design oil.",
+        "Provider Note",
+        "2026-02-13T14:08:51.175Z"
+      ],
+      [
+        "3147 Karen Port Suite 507",
+        "Hunterborough",
+        "1995-11-13",
+        "umarshall@example.net",
+        "Anne",
+        "Female",
+        "GRP-049663",
+        "2026-02-11T00:08:42.428Z",
+        "Robinson",
+        "B529912419",
+        "PAT-D3854B40",
+        "PAYER-011",
+        "(451)685-0671x65726",
+        "PPO",
+        "Essential hypertension",
+        "I10",
+        "eClinicalWorks",
+        "MI",
+        "Dr. Reed",
+        "1193149190",
+        "34363",
+        "PA-2026-000623",
+        "2026-01-14",
+        "2027-01-14",
+        "true",
+        "70551",
+        "MRI brain without contrast",
+        "2026-01-14",
+        null,
+        "7201.36",
+        "J44.1",
+        "COPD with acute exacerbation",
+        "2026-02-12T22:08:47.699Z",
+        "Big floor mean reflect agree need bill center.",
+        "PAT-D3854B40",
+        "PAYER-011",
+        "REF-0363857433",
+        "/Volumes/main/pa_ref/filled_forms/PA-2026-000623.pdf",
+        "Ambulatory Surgical Center",
+        "1359665339",
+        "2026-01-07",
+        "Dr. Davis",
+        "1730924074",
+        "SCAT-001",
+        "University Hospital",
+        "eClinicalWorks",
+        "Approved",
+        "Portal",
+        "Casey Johnson",
+        "8",
+        "8",
+        "Standard",
+        "2025-05-20",
+        "E11.9",
+        "Type 2 diabetes mellitus without complications",
+        "Monitoring",
+        "Moderate",
+        "MH-AB35BB55E2",
+        "Form half approach improve design oil.",
+        "Provider Note",
+        "2026-02-13T14:08:51.175Z"
+      ]
+    ],
+    genie_text:
+      "Write and RUN SQL to fetch all patient, prior authorization, and medical history records for patient_id='PAT-D3854B40'. Use bronze_patients as p, bronze_prior_auth_requests as pa, and bronze_medical_history as mh.",
+    sql:
+      "SELECT p.*, pa.*, mh.record_date AS mh_record_date, mh.icd10_code AS mh_icd10_code, mh.condition_desc AS mh_condition_desc, mh.condition_status AS mh_condition_status, mh.severity AS mh_severity, mh.medical_record_id AS mh_medical_record_id, mh.notes AS mh_notes, mh.source AS mh_source, mh.ingested_at AS mh_ingested_at FROM `main`.`pa_bronze`.`bronze_patients` p JOIN `main`.`pa_bronze`.`bronze_prior_auth_requests` pa ON p.patient_id = pa.patient_id LEFT JOIN `main`.`pa_bronze`.`bronze_medical_history` mh ON p.patient_id = mh.patient_id WHERE p.patient_id = 'PAT-D3854B40'"
+  },
+  fields: {
+    "Member Name": { value: "Anne Robinson", confidence: 0.97, needs_review: false, reason: null },
+    "Insurance ID#": { value: "B529912419", confidence: 0.98, needs_review: false, reason: null },
+    "Provider Name": { value: "Dr. Reed", confidence: 0.95, needs_review: false, reason: null },
+    "NPI#": { value: "1193149190", confidence: 0.94, needs_review: false, reason: null }
+  },
+  validation: {
+    is_valid: true,
+    needs_review: false,
+    warnings: [],
+    errors: [],
+    low_confidence_count: 0,
+    low_confidence_fields: []
+  },
+  filled_pdf_preview: null,
+  file_id: null,
+  download_url: null
+};

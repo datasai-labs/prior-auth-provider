@@ -1,0 +1,22 @@
+{
+  "catalog": "prior_auth_demo",
+  "schema": "pa_gold",
+  "table": "gold_payer_performance",
+  "fully_qualified": "prior_auth_demo.pa_gold.gold_payer_performance",
+  "columns": [
+    "payer_id",
+    "payer_name",
+    "payer_type",
+    "total_requests",
+    "approval_rate",
+    "denial_rate",
+    "avg_turnaround_days",
+    "median_turnaround_days",
+    "p90_turnaround_days",
+    "sla_breach_rate",
+    "top_denial_reason",
+    "total_estimated_cost",
+    "denied_cost",
+    "last_built_at"
+  ]
+}
